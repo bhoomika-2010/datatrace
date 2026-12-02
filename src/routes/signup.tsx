@@ -1,0 +1,2 @@
+import { createFileRoute } from "@tanstack/react-router";import { AuthPage } from "@/pages/auth";
+export const Route=createFileRoute("/signup")({head:()=>({meta:[{title:"Create account — DataTrace"},{name:"description",content:"Create a DataTrace workspace."},{property:"og:title",content:"Create account — DataTrace"},{property:"og:description",content:"Create a DataTrace workspace."},{property:"og:type",content:"website"},{name:"twitter:card",content:"summary_large_image"}]}),component:()=> <AuthPage signup/>});

@@ -1,0 +1,2 @@
+import { createFileRoute } from "@tanstack/react-router"; import { AppShell } from "@/components/app-shell"; import { DatasetDetailPage } from "@/pages/dataset-detail";
+export const Route=createFileRoute("/datasets/$datasetId/")({head:()=>({meta:[{title:"Dataset versions — DataTrace"},{name:"description",content:"Inspect dataset metadata and version history."}]}),component:()=> { const { datasetId } = Route.useParams(); return <AppShell><DatasetDetailPage datasetId={datasetId}/></AppShell>; }});

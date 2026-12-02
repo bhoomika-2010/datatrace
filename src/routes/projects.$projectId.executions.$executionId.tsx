@@ -1,0 +1,2 @@
+import { createFileRoute } from "@tanstack/react-router"; import { AppShell } from "@/components/app-shell"; import { ExecutionDetailPage } from "@/pages/execution-detail";
+export const Route=createFileRoute("/projects/$projectId/executions/$executionId")({head:()=>({meta:[{title:"Execution — DataTrace"},{name:"description",content:"Logs, metrics, artifacts and environment of an execution."}]}),component:()=> { const { projectId, executionId } = Route.useParams(); return <AppShell><ExecutionDetailPage projectId={projectId} executionId={executionId}/></AppShell>; }});

@@ -1,0 +1,2 @@
+import { createFileRoute } from "@tanstack/react-router"; import { AppShell } from "@/components/app-shell"; import { ProjectDetailPage } from "@/pages/project-detail";
+export const Route=createFileRoute("/projects/$projectId/")({head:()=>({meta:[{title:"Project overview — DataTrace"},{name:"description",content:"Project overview."}]}),component:()=> { const { projectId } = Route.useParams(); return <AppShell><ProjectDetailPage projectId={projectId}/></AppShell>; }});

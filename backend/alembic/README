@@ -1,0 +1,1 @@
+Alembic migration directory. The local MVP creates tables at startup; use `alembic revision --autogenerate` and `alembic upgrade head` for deployment migrations.

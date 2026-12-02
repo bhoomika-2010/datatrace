@@ -1,0 +1,7 @@
+import { Link } from "@tanstack/react-router";
+import { Database } from "lucide-react";
+import { PageHeader, RowActions, SearchFilter, StatusBadge, TableShell } from "@/components/page-kit";
+import { EmptyState, Loading } from "@/components/ui";
+import { useDatasets } from "@/hooks/use-datatrace";
+
+export function DatasetsPage() { const { data, isLoading, error } = useDatasets(); if (isLoading) return <Loading />; if (error) return <EmptyState icon={<Database />} title="Datasets unavailable" body={error.message} />; return <><PageHeader title="Datasets" description="Versioned data assets across your project." /><div className="mb-4 flex flex-wrap gap-2"><SearchFilter placeholder="Search datasets…" /><select className="h-9 rounded-md border border-input bg-background px-3 text-sm"><option>All statuses</option><option>Ready</option></select></div><TableShell headers={["Dataset","Current version","Rows","Columns","Size","Last updated","Status",""]}>{data?.map(d => <tr key={d.id}><td className="px-4 py-3"><Link to="/datasets/$datasetId" params={{ datasetId: String(d.id) }} className="flex items-center gap-2 font-medium text-primary"><Database className="size-4" />{d.name}</Link></td><td className="px-4 py-3 font-mono">{d.version}</td><td className="px-4 py-3">{d.rows.toLocaleString()}</td><td className="px-4 py-3">{d.columns}</td><td className="px-4 py-3">{d.size}</td><td className="px-4 py-3 text-muted-foreground">{d.updatedAt}</td><td className="px-4 py-3"><StatusBadge status={d.status} /></td><td><RowActions /></td></tr>)}</TableShell></>; }

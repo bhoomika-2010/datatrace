@@ -1,0 +1,48 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+.output
+.vinxi
+.tanstack/**
+.nitro
+*.local
+
+# Wrangler / Cloudflare
+.wrangler/
+.dev.vars
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# DataTrace runtime data (project snapshots, workspaces, artifacts, local DB)
+.datatrace-storage/
+backend/storage/
+backend/execution_repos/
+backend/uploads/
+backend/*.db
+backend/.env
+backend/.venv/
+__pycache__/
+examples/churn_project/v1/
+examples/churn_project/v2/
+examples/churn_project/*.zip
+*.egg-info/
+.env
+backend/test_project.zip

@@ -1,0 +1,6 @@
+# DataTrace execution config
+python_version: "3.11"
+entrypoint: train.py
+requirements: requirements.txt
+dataset: data/patients.csv
+timeout: 600

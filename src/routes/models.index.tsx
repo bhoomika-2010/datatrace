@@ -1,0 +1,2 @@
+import { createFileRoute } from "@tanstack/react-router";import { AppShell } from "@/components/app-shell";import { ModelsPage } from "@/pages/models";
+export const Route=createFileRoute("/models/")({head:()=>({meta:[{title:"Models — DataTrace"},{name:"description",content:"Versioned ML model registry."},{property:"og:title",content:"Models — DataTrace"},{property:"og:description",content:"Versioned ML model registry."},{property:"og:type",content:"website"},{name:"twitter:card",content:"summary_large_image"}]}),component:()=> <AppShell><ModelsPage/></AppShell>});

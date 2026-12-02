@@ -1,0 +1,7 @@
+customer_id,tenure,plan_type,churn
+1,12,basic,0
+2,5,premium,1
+3,24,basic,0
+4,8,pro,1
+5,15,premium,0
+6,20,pro,0
