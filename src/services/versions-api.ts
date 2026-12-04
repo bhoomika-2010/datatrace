@@ -1,4 +1,4 @@
-import { API_URL, authHeaders, request } from "@/services/api";
+import { API_URL, apiError, authHeaders, request } from "@/services/api";
 
 export type FileEntry = { path: string; size: number; sha256?: string };
 export type FileChanges = {
@@ -153,6 +153,26 @@ export type VersionUploadResult = {
   version: ProjectVersionDetail;
   duplicate: boolean;
   execution: ExecutionSummary | null;
+  /** Data files the version needs that the project doesn't have yet ("Run after upload" is skipped). */
+  missing_inputs?: string[];
+};
+
+/** A data file a version's code reads (or datatrace.yaml declares), and where it comes from. */
+export type VersionInput = {
+  path: string;
+  source: "declared" | "detected";
+  in_version: boolean;
+  status: "in_version" | "provided" | "missing";
+  dataset: {
+    id: number;
+    name: string;
+    version_id: number | null;
+    version_number: number | null;
+    content_hash: string | null;
+    rows: number | null;
+    file_size: number | null;
+    created_at: string | null;
+  } | null;
 };
 
 type CompareSide = {
@@ -206,9 +226,29 @@ export const versionsApi = {
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      throw new Error(
-        typeof body.detail === "string" ? body.detail : `Upload failed (${response.status})`,
-      );
+      throw apiError(response.status, body.detail ?? `Upload failed (${response.status})`);
+    }
+    return response.json();
+  },
+  inputs: (projectId: string | number, versionId: string | number) =>
+    request<VersionInput[]>(`/api/projects/${projectId}/versions/${versionId}/inputs`),
+  provideInput: async (
+    projectId: string | number,
+    versionId: string | number,
+    path: string,
+    file: File,
+  ): Promise<VersionInput[]> => {
+    const form = new FormData();
+    form.append("path", path);
+    form.append("file", file);
+    const response = await fetch(`${API_URL}/api/projects/${projectId}/versions/${versionId}/inputs`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: form,
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw apiError(response.status, body.detail ?? `Upload failed (${response.status})`);
     }
     return response.json();
   },
@@ -221,10 +261,11 @@ export const versionsApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  execute: (projectId: string | number, versionId: string | number) =>
-    request<ExecutionSummary>(`/api/projects/${projectId}/versions/${versionId}/executions`, {
-      method: "POST",
-    }),
+  execute: (projectId: string | number, versionId: string | number, allowMissing = false) =>
+    request<ExecutionSummary>(
+      `/api/projects/${projectId}/versions/${versionId}/executions${allowMissing ? "?allow_missing=true" : ""}`,
+      { method: "POST" },
+    ),
   executions: (projectId: string | number) =>
     request<ExecutionSummary[]>(`/api/projects/${projectId}/executions`),
   execution: (projectId: string | number, executionId: string | number) =>

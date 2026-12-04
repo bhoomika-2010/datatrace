@@ -19,7 +19,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdk"))
 from datatrace import DataTrace, DataTraceError  # noqa: E402
 
-API = os.getenv("DATATRACE_API", "http://localhost:8011")
+API = os.getenv("DATATRACE_API", "http://localhost:8000")
 failures = 0
 
 

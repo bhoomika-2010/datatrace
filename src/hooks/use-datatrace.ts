@@ -130,7 +130,30 @@ export function useGitHubVersion(projectId: string) {
 }
 export function useRunVersion(projectId: string) {
   const invalidate = useInvalidateProject(projectId);
-  return useMutation({ mutationFn: (versionId: number) => versionsApi.execute(projectId, versionId), onSuccess: invalidate });
+  return useMutation({
+    mutationFn: (input: number | { versionId: number; allowMissing: boolean }) =>
+      typeof input === "number" ? versionsApi.execute(projectId, input) : versionsApi.execute(projectId, input.versionId, input.allowMissing),
+    onSuccess: invalidate,
+  });
+}
+export function useVersionInputs(projectId: string, versionId?: string) {
+  return useQuery({
+    queryKey: ["version-inputs", projectId, versionId],
+    queryFn: () => versionsApi.inputs(projectId, versionId!),
+    enabled: Boolean(versionId),
+  });
+}
+export function useProvideInput(projectId: string, versionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { path: string; file: File }) => versionsApi.provideInput(projectId, versionId, input.path, input.file),
+    onSuccess: (inputs) => {
+      client.setQueryData(["version-inputs", projectId, versionId], inputs);
+      client.invalidateQueries({ queryKey: ["version-inputs", projectId] });
+      client.invalidateQueries({ queryKey: ["datasets", projectId] });
+      client.invalidateQueries({ queryKey: ["lineage", projectId] });
+    },
+  });
 }
 
 export function useDashboard() {

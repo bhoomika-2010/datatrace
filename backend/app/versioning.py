@@ -362,5 +362,82 @@ def text_diff(old_path: Path, new_path: Path, name: str, max_bytes: int = 256 * 
     return "".join(lines)
 
 
+READ_FUNCTIONS = {"read_csv", "read_table", "read_parquet", "read_feather", "read_excel", "read_json", "loadtxt", "genfromtxt", "open"}
+MAX_SCANNED_SOURCE_BYTES = 512 * 1024
+
+
+def clean_input_path(value: str) -> str | None:
+    """Normalise a project-relative data path; None if it is unsafe or not a data file."""
+    value = str(value or "").strip().replace("\\", "/").removeprefix("./").removeprefix("/workspace/")
+    path = Path(value)
+    if not value or "://" in value or value.startswith("/") or re.match(r"^[A-Za-z]:", value) or ".." in path.parts:
+        return None
+    if path.suffix.lower() not in DATA_EXTENSIONS or path.parts[0] in {"artifacts", ".datatrace"}:
+        return None
+    return path.as_posix()
+
+
+def _read_paths_in_source(source: str) -> set[str]:
+    """String paths a Python file passes to a data-reading call, directly or through a module-level constant.
+
+    Only reads count (pd.read_csv("x.csv"), open("x.csv") without a write mode, DATA = "x.csv" ... read_csv(DATA)),
+    so output files such as df.to_csv("predictions.csv") are not mistaken for inputs."""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    constants: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    constants[target.id] = node.value.value
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+        if name not in READ_FUNCTIONS:
+            continue
+        if name == "open":
+            mode = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "mode"), None)
+            if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and any(c in mode.value for c in "wax+"):
+                continue
+        arg = node.args[0]
+        if isinstance(arg, ast.Call) and getattr(arg.func, "id", getattr(arg.func, "attr", None)) == "Path" and arg.args:
+            arg = arg.args[0]  # Path("data/x.csv")
+        value = arg.value if isinstance(arg, ast.Constant) else constants.get(arg.id) if isinstance(arg, ast.Name) else None
+        if isinstance(value, str):
+            found.add(value)
+    return found
+
+
+def detect_inputs(root: Path, manifest: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Data files the project needs: declared in datatrace.yaml (`datasets:`) or read by its Python code.
+
+    Each item says whether the file ships inside the version itself (`in_version`)."""
+    present = {item["path"] for item in manifest}
+    found: dict[str, str] = {}
+    for value in config.get("datasets") or []:
+        path = clean_input_path(value)
+        if path:
+            found.setdefault(path, "declared")
+    for item in manifest:
+        if not item["path"].endswith(".py") or item["size"] > MAX_SCANNED_SOURCE_BYTES:
+            continue
+        try:
+            source = (root / item["path"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for value in _read_paths_in_source(source):
+            path = clean_input_path(value)
+            if path:
+                found.setdefault(path, "detected")
+    return [{"path": path, "source": source, "in_version": path in present} for path, source in sorted(found.items())]
+
+
 def data_files(manifest: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [m for m in manifest if Path(m["path"]).suffix.lower() in DATA_EXTENSIONS and not m["path"].startswith("artifacts/")]

@@ -22,6 +22,7 @@ import {
   useUploadVersion,
 } from "@/hooks/use-datatrace";
 import type { VersionUploadResult } from "@/services/versions-api";
+import { useRunErrorHandler } from "@/hooks/use-run-error";
 
 function primaryMetric(metrics: Record<string, number>): [string, number] | null {
   const keys = Object.keys(metrics);
@@ -56,6 +57,15 @@ export function UploadVersionCard({ projectId }: { projectId: string }) {
         to: "/projects/$projectId/executions/$executionId",
         params: { projectId, executionId: String(result.execution.id) },
       });
+    else if (result.missing_inputs?.length && !v.config_error) {
+      toast.warning(
+        `V${v.version_number} needs data that isn't in the project: ${result.missing_inputs.join(", ")}. Upload it to run this version.`,
+      );
+      navigate({
+        to: "/projects/$projectId/versions/$versionId",
+        params: { projectId, versionId: String(v.id) },
+      });
+    }
   }
   function submit() {
     const onError = (e: Error) => toast.error(e.message);
@@ -169,6 +179,7 @@ export function UploadVersionCard({ projectId }: { projectId: string }) {
 export function VersionsTable({ projectId }: { projectId: string }) {
   const { data: versions = [], isLoading, error } = useProjectVersions(projectId);
   const run = useRunVersion(projectId);
+  const onRunError = useRunErrorHandler(projectId);
   const navigate = useNavigate();
   const [base, setBase] = useState<number>();
   const [target, setTarget] = useState<number>();
@@ -188,7 +199,7 @@ export function VersionsTable({ projectId }: { projectId: string }) {
           params: { projectId, executionId: String(job.id) },
         });
       },
-      onError: (e) => toast.error(e.message),
+      onError: (e) => onRunError(e, versionId),
     });
   }
 

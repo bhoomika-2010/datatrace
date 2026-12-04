@@ -127,6 +127,15 @@ def create_dataset_version(db: Session, dataset: Dataset, payload: dict[str, Any
     db.add(version); db.flush(); dataset.current_version_id = version.id
     return version
 
+def input_dataset(db: Session, project_id: int, path: str) -> tuple[Dataset | None, DatasetVersion | None]:
+    """The project dataset that supplies the input file at `path` (datasets are named by their project path),
+    and its current version if that version's snapshot exists and matches its fingerprint."""
+    dataset = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == path))
+    if dataset is None or not dataset.current_version_id:
+        return dataset, None
+    version = db.get(DatasetVersion, dataset.current_version_id)
+    return dataset, version if version is not None and snapshot_is_valid(version) else None
+
 def add_lineage(db: Session, project_id: int, source_type: str, source_id: int, target_type: str, target_id: int, relationship: str) -> None:
     exists = db.scalar(select(LineageEdge).where(LineageEdge.project_id == project_id, LineageEdge.source_type == source_type, LineageEdge.source_id == source_id, LineageEdge.target_type == target_type, LineageEdge.target_id == target_id, LineageEdge.relationship == relationship))
     if not exists: db.add(LineageEdge(project_id=project_id, source_type=source_type, source_id=source_id, target_type=target_type, target_id=target_id, relationship=relationship))

@@ -13,6 +13,7 @@ import {
   td,
 } from "@/components/version-kit";
 import { useExecution, useRunVersion, useTrainingRun } from "@/hooks/use-datatrace";
+import { useRunErrorHandler } from "@/hooks/use-run-error";
 import { isActive, versionsApi } from "@/services/versions-api";
 import { useQuery } from "@tanstack/react-query";
 
@@ -27,6 +28,7 @@ export function ReproducePage() {
   });
   const projectId = run?.projectId ?? "";
   const rerun = useRunVersion(projectId);
+  const onRunError = useRunErrorHandler(projectId);
   const [executionId, setExecutionId] = useState<string>();
   const repro = useExecution(projectId, executionId);
 
@@ -46,7 +48,7 @@ export function ReproducePage() {
     if (!run?.projectVersionId) return;
     rerun.mutate(run.projectVersionId, {
       onSuccess: (job) => setExecutionId(String(job.id)),
-      onError: (e) => toast.error(e.message),
+      onError: (e) => onRunError(e, run?.projectVersionId),
     });
   }
 

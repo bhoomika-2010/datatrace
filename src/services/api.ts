@@ -235,6 +235,35 @@ export function authHeaders(): Record<string, string> {
     : {};
 }
 
+/** Error from the API. `detail` keeps structured details, e.g. `{ message, missing_inputs }` on a 409 from Run. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public detail: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function apiError(status: number, detail: unknown): ApiError {
+  const message =
+    typeof detail === "string"
+      ? detail
+      : detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string"
+        ? (detail as { message: string }).message
+        : `Request failed (${status})`;
+  return new ApiError(message, status, detail);
+}
+
+/** The data files a Run was refused for (409 from the server), if that is what this error is. */
+export function missingInputsOf(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.status !== 409) return [];
+  const missing = (error.detail as { missing_inputs?: unknown } | null)?.missing_inputs;
+  return Array.isArray(missing) ? missing.map(String) : [];
+}
+
 export async function request<T>(
   path: string,
   init: RequestInit = {}
@@ -253,9 +282,7 @@ export async function request<T>(
       .json()
       .catch(() => ({}));
 
-    throw new Error(
-      body.detail ?? `Request failed (${response.status})`
-    );
+    throw apiError(response.status, body.detail);
   }
 
   return response.json() as Promise<T>;

@@ -27,6 +27,7 @@ import {
   td,
 } from "@/components/version-kit";
 import { useExecution, useRunVersion } from "@/hooks/use-datatrace";
+import { useRunErrorHandler } from "@/hooks/use-run-error";
 import { isActive } from "@/services/versions-api";
 
 export function ExecutionDetailPage({
@@ -38,6 +39,7 @@ export function ExecutionDetailPage({
 }) {
   const { data: e, isLoading, error } = useExecution(projectId, executionId);
   const rerun = useRunVersion(projectId);
+  const onRunError = useRunErrorHandler(projectId);
   const navigate = useNavigate();
   const logRef = useRef<HTMLPreElement>(null);
   useEffect(() => {
@@ -70,7 +72,7 @@ export function ExecutionDetailPage({
           to: "/projects/$projectId/executions/$executionId",
           params: { projectId, executionId: String(job.id) },
         }),
-      onError: (err) => toast.error(err.message),
+      onError: (err) => onRunError(err, e.project_version_id),
     });
   }
 

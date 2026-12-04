@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user
 from .database import get_db
 from .models import DatasetVersion, ExecutionJob, Model, ModelVersion, Project, ProjectVersion, TrainingRun, User
-from .services import project_for_user
+from .services import input_dataset, project_for_user
 from . import versioning as vs
 
 router = APIRouter(prefix="/api", tags=["project-versions"])
@@ -247,11 +247,39 @@ def _force_remove(func_, path, _exc):  # git pack files are read-only on Windows
         pass
 
 
-def start_execution(db: Session, project: Project, version: ProjectVersion) -> ExecutionJob:
+def version_inputs(db: Session, project: Project, version: ProjectVersion) -> list[dict[str, Any]]:
+    """Data files this version needs, and where each one comes from:
+    in_version (shipped in the snapshot), provided (an uploaded project dataset) or missing."""
+    items = vs.detect_inputs(Path(version.storage_path), _loads(version.manifest_json, []), _loads(version.config_json, {}))
+    for item in items:
+        item["dataset"] = None
+        if item["in_version"]:
+            item["status"] = "in_version"
+            continue
+        dataset, current = input_dataset(db, project.id, item["path"])
+        item["status"] = "provided" if current else "missing"
+        if dataset is not None:
+            item["dataset"] = {"id": dataset.id, "name": dataset.name, "version_id": current.id if current else None,
+                               "version_number": current.version_number if current else None,
+                               "content_hash": current.content_hash if current else None,
+                               "rows": current.row_count if current else None, "file_size": current.file_size if current else None,
+                               "created_at": current.created_at if current else None}
+    return items
+
+
+def missing_inputs(db: Session, project: Project, version: ProjectVersion) -> list[str]:
+    return [item["path"] for item in version_inputs(db, project, version) if item["status"] == "missing"]
+
+
+def start_execution(db: Session, project: Project, version: ProjectVersion, allow_missing: bool = False) -> ExecutionJob:
     from .execution.queue import enqueue_execution
 
     if version.config_error:
         raise HTTPException(400, f"Version V{version.version_number} cannot run: {version.config_error}")
+    missing = [] if allow_missing else missing_inputs(db, project, version)
+    if missing:
+        raise HTTPException(409, {"message": f"V{version.version_number} needs data that is not in the project yet: {', '.join(missing)}. Upload it, then run.",
+                                  "missing_inputs": missing})
     job = ExecutionJob(project_id=project.id, project_version_id=version.id, source_type=version.source_type,
                        source_url=version.source_ref, status="queued", commit_sha=version.commit_sha, logs="")
     db.add(job)
@@ -284,16 +312,24 @@ def upload_version(project_id: int, file: UploadFile = File(...), message: str =
                    db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     project = owned(db, project_id, user)
     version, duplicate = version_from_zip(db, project, file, message)
-    execution = start_execution(db, project, version) if run else None
-    return {"version": version_out(db, version, detail=True), "duplicate": duplicate, "execution": execution_out(db, execution) if execution else None}
+    return _created(db, project, version, duplicate, run)
 
 
 @router.post("/projects/{project_id}/versions/github")
 def github_version(project_id: int, payload: GitHubVersionCreate, run: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     project = owned(db, project_id, user)
     version, duplicate = version_from_github(db, project, payload.url, payload.branch, payload.message)
-    execution = start_execution(db, project, version) if run else None
-    return {"version": version_out(db, version, detail=True), "duplicate": duplicate, "execution": execution_out(db, execution) if execution else None}
+    return _created(db, project, version, duplicate, run)
+
+
+def _created(db: Session, project: Project, version: ProjectVersion, duplicate: bool, run: bool) -> dict[str, Any]:
+    """Response for a new/duplicate version. "Run after upload" is skipped (not failed) when the version
+    needs data the project doesn't have yet; the client then asks the user for it."""
+    missing = missing_inputs(db, project, version)
+    # a configuration error still raises its usual 400 from start_execution
+    execution = start_execution(db, project, version) if run and (version.config_error or not missing) else None
+    return {"version": version_out(db, version, detail=True), "duplicate": duplicate,
+            "execution": execution_out(db, execution) if execution else None, "missing_inputs": missing}
 
 
 @router.get("/projects/{project_id}/versions/compare")
@@ -368,10 +404,34 @@ def get_version_file(project_id: int, version_id: int, path: str, db: Session = 
 
 
 @router.post("/projects/{project_id}/versions/{version_id}/executions")
-def execute_version(project_id: int, version_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def execute_version(project_id: int, version_id: int, allow_missing: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     project = owned(db, project_id, user)
     version = owned_version(db, project, version_id)
-    return execution_out(db, start_execution(db, project, version))
+    return execution_out(db, start_execution(db, project, version, allow_missing=allow_missing))
+
+
+@router.get("/projects/{project_id}/versions/{version_id}/inputs")
+def get_version_inputs(project_id: int, version_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    project = owned(db, project_id, user)
+    return version_inputs(db, project, owned_version(db, project, version_id))
+
+
+@router.post("/projects/{project_id}/versions/{version_id}/inputs")
+def provide_version_input(project_id: int, version_id: int, path: str = Form(...), file: UploadFile = File(...),
+                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Upload the data file a version needs. It is stored as a fingerprinted version of the project dataset
+    named after the path, and copied into the workspace at that path before every run."""
+    from .routers_data import upload_dataset
+
+    project = owned(db, project_id, user)
+    version = owned_version(db, project, version_id)
+    clean = vs.clean_input_path(path)
+    if clean is None:
+        raise HTTPException(400, "Path must be a relative data file inside the project (e.g. data/train.csv)")
+    if clean in {m["path"] for m in _loads(version.manifest_json, [])}:
+        raise HTTPException(400, f"{clean} is already part of V{version.version_number}")
+    upload_dataset(project.id, file, name=clean, change_summary=f"Provided as {clean} for V{version.version_number}", db=db, user=user)
+    return version_inputs(db, project, version)
 
 
 @router.get("/projects/{project_id}/executions")

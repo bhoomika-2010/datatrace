@@ -16,7 +16,9 @@ import {
   formatValue,
   td,
 } from "@/components/version-kit";
-import { useProjectVersion, useRunVersion } from "@/hooks/use-datatrace";
+import { useProjectVersion, useRunVersion, useVersionInputs } from "@/hooks/use-datatrace";
+import { VersionInputsPanel } from "@/components/version-inputs";
+import { useRunErrorHandler } from "@/hooks/use-run-error";
 import { versionsApi } from "@/services/versions-api";
 import { useQuery } from "@tanstack/react-query";
 
@@ -62,6 +64,8 @@ export function VersionDetailPage({
 }) {
   const { data: v, isLoading, error } = useProjectVersion(projectId, versionId);
   const run = useRunVersion(projectId);
+  const inputs = useVersionInputs(projectId, versionId);
+  const onRunError = useRunErrorHandler(projectId);
   const navigate = useNavigate();
   const [openFile, setOpenFile] = useState<string | null>(null);
   if (isLoading) return <Loading />;
@@ -79,15 +83,20 @@ export function VersionDetailPage({
     ...changes.files.modified.map((f) => [f.path, "modified"] as [string, string]),
   ]);
 
-  function execute() {
-    run.mutate(v!.id, {
-      onSuccess: (job) =>
-        navigate({
-          to: "/projects/$projectId/executions/$executionId",
-          params: { projectId, executionId: String(job.id) },
-        }),
-      onError: (e) => toast.error(e.message),
-    });
+  const missingCount = (inputs.data ?? []).filter((i) => i.status === "missing").length;
+
+  function execute(allowMissing = false) {
+    run.mutate(
+      { versionId: v!.id, allowMissing },
+      {
+        onSuccess: (job) =>
+          navigate({
+            to: "/projects/$projectId/executions/$executionId",
+            params: { projectId, executionId: String(job.id) },
+          }),
+        onError: (e) => onRunError(e, v!.id),
+      },
+    );
   }
 
   return (
@@ -109,7 +118,15 @@ export function VersionDetailPage({
                 <Button variant="secondary">Compare with V{changes.parent_version_number}</Button>
               </Link>
             )}
-            <Button onClick={execute} disabled={run.isPending || Boolean(v.config_error)}>
+            <Button
+              onClick={() => execute()}
+              disabled={run.isPending || Boolean(v.config_error) || missingCount > 0}
+              title={
+                missingCount > 0
+                  ? "Upload the missing input data first (see Input data below)"
+                  : undefined
+              }
+            >
               <Play className="size-4" />
               Run V{v.version_number}
             </Button>
@@ -147,6 +164,13 @@ export function VersionDetailPage({
           icon={<FolderGit2 className="size-4" />}
         />
       </div>
+
+      <VersionInputsPanel
+        projectId={projectId}
+        versionId={versionId}
+        running={run.isPending}
+        onRunAnyway={() => execute(true)}
+      />
 
       <div className="mt-5 grid gap-5 xl:grid-cols-2">
         <Section

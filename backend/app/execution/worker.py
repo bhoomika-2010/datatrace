@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.models import Dataset, DatasetVersion, ExecutionJob, Model, ModelVersion, Project, ProjectVersion, RunMetric, RunParameter, TrainingRun
-from app.services import add_lineage, create_dataset_version, profile_csv
-from app.versioning import ARTIFACTS_ROOT, DATA_EXTENSIONS, MODEL_EXTENSIONS, WORKSPACES_ROOT, sha256_file
+from app.services import add_lineage, create_dataset_version, input_dataset, profile_csv
+from app.versioning import ARTIFACTS_ROOT, DATA_EXTENSIONS, MODEL_EXTENSIONS, WORKSPACES_ROOT, detect_inputs, sha256_file
 from app.execution.docker_runner import run_project
 
 MAX_DATASET_BYTES = 200 * 1024 * 1024
@@ -137,6 +137,28 @@ def register_datasets(db, job: ExecutionJob, run: TrainingRun, workspace: Path, 
     return used
 
 
+def provide_inputs(db, job: ExecutionJob, version: ProjectVersion, workspace: Path, config: dict[str, Any], log) -> list[str]:
+    """Copy the data files this version needs but doesn't ship (e.g. a GitHub repo without its dataset)
+    from their verified dataset snapshots into the workspace, at the path the code reads them from."""
+    placed: list[str] = []
+    manifest = json.loads(version.manifest_json or "[]")
+    for item in detect_inputs(Path(version.storage_path), manifest, config):
+        if item["in_version"]:
+            continue
+        target = (workspace / item["path"]).resolve()
+        if not target.is_relative_to(workspace) or target.exists():
+            continue
+        dataset, current = input_dataset(db, job.project_id, item["path"])
+        if current is None:
+            log(f"[datatrace] WARNING: {item['path']} is needed but was never provided - the script may fail to find it")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(current.storage_path, target)
+        placed.append(item["path"])
+        log(f"[datatrace] Provided {item['path']} from dataset v{current.version_number} (sha256 {current.content_hash[:12]})")
+    return placed
+
+
 # --------------------------------------------------------------------------- artifacts & models
 
 def collect_artifacts(job_id: int, workspace: Path) -> list[dict[str, Any]]:
@@ -235,6 +257,7 @@ def process_execution_job(job_id: int):
         if stale.exists():
             stale.unlink()  # only collect results produced by this execution
         log(f"[datatrace] Workspace prepared from snapshot ({version.file_count} files)")
+        provided = provide_inputs(db, job, version, workspace, config, log)
         persist_logs()
 
         # 2. Execute in Docker
@@ -297,7 +320,7 @@ def process_execution_job(job_id: int):
         if results["metrics"]:
             log("[datatrace] Metrics: " + ", ".join(f"{k}={v:.4g}" for k, v in results["metrics"].items()))
 
-        datasets = register_datasets(db, job, run, workspace, (config.get("datasets") or []) + results["datasets"], log)
+        datasets = register_datasets(db, job, run, workspace, provided + (config.get("datasets") or []) + results["datasets"], log)
         model = register_model(db, project, job, run, version, results, artifacts, log) if succeeded else None
         job.results_json = json.dumps({"raw": raw_results if isinstance(raw_results, dict) else {}, "metrics": results["metrics"], "params": params,
                                        "model": model, "model_info": results["model"], "datasets": datasets}, default=str)
